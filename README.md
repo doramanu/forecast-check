@@ -39,10 +39,17 @@ file, the app tells you what to fix.
 ## How it works
 
 1. The last 6, 12, 24 or 36 months are hidden from the model.
-2. The model (exponential smoothing or Theta) forecasts the hidden months.
+2. The model you choose forecasts the hidden months: exponential smoothing,
+   Theta, or a straight line with seasons.
 3. Two simple guesses do the same: repeat the last value, and repeat last year.
 4. The app compares the average error of each one. The model has to beat the
    better of the two guesses.
+5. The same test runs on up to four periods, counting back from the end of the
+   data, to show if one good result was only luck.
+
+In the airline example with 12 months hidden, all three models beat the guesses
+in 1957, 1959 and 1960, but lose in 1958. One test is not enough to trust a
+model.
 
 If the data has zeros or negative numbers, the models add the season instead of
 multiplying by it, because multiplying only works above zero.
@@ -50,8 +57,10 @@ multiplying by it, because multiplying only works above zero.
 ## Limits
 
 - Monthly data only, with no missing months.
-- It tests one period: the last months of the data. A model that wins there can
-  still lose in another period.
+- If every value is above zero, the models always multiply by the season. For
+  data where the season adds a fixed amount, that gives a worse forecast.
+- Four periods is still a small test. It shows luck, but it can't prove that a
+  model will win in the future.
 
 ## Tests
 

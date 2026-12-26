@@ -8,8 +8,10 @@ from sktime.datasets import load_airline
 from sktime.forecasting.exp_smoothing import ExponentialSmoothing
 from sktime.forecasting.naive import NaiveForecaster
 from sktime.forecasting.theta import ThetaForecaster
+from sktime.forecasting.trend import TrendForecaster
 from sktime.performance_metrics.forecasting import MeanAbsoluteError
 from sktime.split import temporal_train_test_split
+from sktime.transformations.detrend import Deseasonalizer
 
 pn.extension()
 
@@ -17,18 +19,20 @@ GUESSES = {
     "Repeat the last value": NaiveForecaster(strategy="last"),
     "Repeat last year": NaiveForecaster(strategy="last", sp=12),
 }
-MODEL_NAMES = ["Exponential smoothing", "Theta"]
+MODEL_NAMES = ["Exponential smoothing", "Theta", "Straight line with seasons"]
 MIN_TRAINING_MONTHS = 24  # the models need two full years to learn the seasons
+MAX_PERIODS = 4  # how many periods to test, counting back from the end
 
 
 def make_model(name, y_train):
     """Create the chosen model with a season type that suits the data."""
     # multiplying by the season only works if every value is above zero
-    multiply = (y_train > 0).all()
+    kind = "multiplicative" if (y_train > 0).all() else "additive"
     if name == "Theta":
-        kind = "multiplicative" if multiply else "additive"
         return ThetaForecaster(sp=12, deseasonalize_model=kind)
-    kind = "mul" if multiply else "add"
+    if name == "Straight line with seasons":
+        # remove the seasons, draw a straight line, then put the seasons back
+        return Deseasonalizer(sp=12, model=kind) * TrendForecaster()
     return ExponentialSmoothing(trend="add", seasonal=kind, sp=12)
 
 
@@ -91,6 +95,41 @@ def make_message(errors, model_name):
     return pn.pane.Alert(text, alert_type="warning")
 
 
+def run_test(y, months, model_name):
+    """Hide the last months, forecast them and measure the errors."""
+    y_train, y_test = temporal_train_test_split(y, test_size=months)
+    forecasts = make_forecasts(y_train, months, model_name)
+    return forecasts, make_errors(y_test, forecasts)
+
+
+def check_periods(y, months, model_name):
+    """Repeat the test on earlier periods, as far back as the data allows."""
+    rows = []
+    for step in range(MAX_PERIODS):
+        part = y.iloc[: len(y) - step * months]
+        if len(part) < months + MIN_TRAINING_MONTHS:
+            break
+        _, errors = run_test(part, months, model_name)
+        average_error = errors["Average error"]
+        rows.append(
+            {
+                "Hidden months": f"{part.index[-months]} to {part.index[-1]}",
+                "Best simple guess": average_error[list(GUESSES)].min(),
+                model_name: average_error[model_name],
+            }
+        )
+    return pd.DataFrame(rows).set_index("Hidden months")
+
+
+def make_periods_message(periods, model_name):
+    """Say in how many of the tested periods the model beats the guesses."""
+    wins = (periods[model_name] < periods["Best simple guess"]).sum()
+    return (
+        "### Is it only luck?\nThe same test, repeated further back in the data. "
+        f"{model_name} wins **{wins} of {len(periods)}**."
+    )
+
+
 def load_data(contents):
     """Return the uploaded data, or the airline example if there is no file."""
     if contents is None:
@@ -112,18 +151,19 @@ def make_results(model_name, months, contents):
     except ValueError as error:
         return pn.pane.Alert(str(error), alert_type="danger")
 
-    y_train, y_test = temporal_train_test_split(y, test_size=months)
-    forecasts = make_forecasts(y_train, months, model_name)
-    errors = make_errors(y_test, forecasts)
+    forecasts, errors = run_test(y, months, model_name)
+    periods = check_periods(y, months, model_name)
     return pn.Column(
         make_message(errors, model_name),
         make_chart(y, forecasts, label),
         pn.pane.DataFrame(errors, float_format=format_error),
+        make_periods_message(periods, model_name),
+        pn.pane.DataFrame(periods, float_format=format_error),
         sizing_mode="stretch_width",
     )
 
 
-model_menu = pn.widgets.Select(label="Model", options=MODEL_NAMES, width=220)
+model_menu = pn.widgets.Select(label="Model", options=MODEL_NAMES, width=240)
 months_menu = pn.widgets.Select(
     label="Months to hide", options=[6, 12, 24, 36], value=12, width=140
 )

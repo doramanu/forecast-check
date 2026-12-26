@@ -60,3 +60,26 @@ def test_needs_24_months_to_learn_from(model_name):
 
 def test_empty_file_shows_an_error_and_not_the_example():
     assert app.make_results("Theta", 12, b"").alert_type == "danger"
+
+
+def test_line_with_seasons_follows_a_growing_seasonal_series():
+    # the season adds 5% more each month and starts again every year
+    values = [(100 + 2 * m) * (1 + 0.05 * (m % 12)) for m in range(60)]
+    y = app.load_data(make_csv(values))[0]
+    _, errors = app.run_test(y, 12, "Straight line with seasons")
+    average_error = errors["Average error"]
+    assert average_error["Straight line with seasons"] < 1
+    assert average_error["Repeat last year"] > 30
+
+
+def test_earlier_periods_of_the_airline_example():
+    y = app.load_data(None)[0]
+    periods = app.check_periods(y, 12, "Theta")
+    assert periods.index[0] == "1960-01 to 1960-12"
+    assert periods.index[-1] == "1957-01 to 1957-12"
+    assert "**3 of 4**" in app.make_periods_message(periods, "Theta")
+
+
+def test_earlier_periods_stop_when_the_data_is_too_short():
+    y = app.load_data(make_csv(range(1, 49)))[0]
+    assert len(app.check_periods(y, 12, "Theta")) == 2
